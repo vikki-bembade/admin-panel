@@ -16,6 +16,7 @@ const initialForm = {
   name: "",
   category: "RO",
   description: "",
+  imageUrl: "",
   price: "",
   dealerPrice: "",
   stock: "",
@@ -81,10 +82,17 @@ function Products() {
       return;
     }
 
+    const imageUrl = form.imageUrl.trim();
+    if (imageUrl && !/^https:\/\//i.test(imageUrl)) {
+      alert("Please enter a public HTTPS image URL.");
+      return;
+    }
+
     const productData = {
       name: form.name.trim(),
       category: form.category,
       description: form.description.trim(),
+      imageUrl,
       price: Number(form.price),
       dealerPrice: Number(form.dealerPrice),
       stock: Number(form.stock),
@@ -122,6 +130,7 @@ function Products() {
       name: product.name || "",
       category: product.category || "RO",
       description: product.description || "",
+      imageUrl: product.imageUrl || "",
       price: String(product.price ?? ""),
       dealerPrice: String(product.dealerPrice ?? ""),
       stock: String(product.stock ?? ""),
@@ -195,6 +204,24 @@ function Products() {
         />
 
         <input
+          type="url"
+          name="imageUrl"
+          placeholder="Public HTTPS product image URL"
+          value={form.imageUrl}
+          onChange={handleChange}
+        />
+
+        {form.imageUrl.trim() && (
+          <div>
+            <img
+              src={form.imageUrl.trim()}
+              alt={`${form.name || "Product"} preview`}
+              style={{ width: 96, height: 96, objectFit: "contain" }}
+            />
+          </div>
+        )}
+
+        <input
           type="number"
           name="price"
           placeholder="Customer Price"
@@ -255,6 +282,7 @@ function Products() {
           <thead>
             <tr>
               <th>Name</th>
+              <th>Image</th>
               <th>Category</th>
               <th>Customer Price</th>
               <th>Dealer Price</th>
@@ -268,6 +296,18 @@ function Products() {
             {products.map((product) => (
               <tr key={product.id}>
                 <td>{product.name}</td>
+                <td>
+                  {product.imageUrl ? (
+                    <img
+                      src={product.imageUrl}
+                      alt={product.name}
+                      loading="lazy"
+                      style={{ width: 64, height: 64, objectFit: "contain" }}
+                    />
+                  ) : (
+                    "No image"
+                  )}
+                </td>
                 <td>{product.category}</td>
                 <td>₹{product.price}</td>
                 <td>₹{product.dealerPrice}</td>
