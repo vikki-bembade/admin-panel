@@ -1,4 +1,11 @@
 
+import { auth } from "../firebase/firebase";
+
+const configuredApiUrl = import.meta.env.VITE_ORDER_API_URL?.trim();
+const apiBaseUrl = (
+  configuredApiUrl || (import.meta.env.DEV ? "http://localhost:5000" : "")
+).replace(/\/+$/, "");
+
 export async function sendPushNotification(
   userId,
   title,
@@ -6,12 +13,17 @@ export async function sendPushNotification(
   data = {}
 ) {
   try {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !apiBaseUrl) return false;
+
+    const idToken = await currentUser.getIdToken();
     const response = await fetch(
-      "http://localhost:5000/send-notification",
+      `${apiBaseUrl}/send-notification`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
           userId,
@@ -24,10 +36,8 @@ export async function sendPushNotification(
 
     const result = await response.json();
 
-    console.log("Notification Server Response:", result);
-
     if (!response.ok) {
-      console.error("Notification failed:", result);
+      console.error("Notification request failed:", result.message || "Request rejected.");
       return false;
     }
 

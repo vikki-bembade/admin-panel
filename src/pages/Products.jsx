@@ -1,20 +1,20 @@
-
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  collection,
-  onSnapshot,
   addDoc,
+  collection,
   deleteDoc,
   doc,
-  updateDoc,
+  onSnapshot,
   serverTimestamp,
+  updateDoc,
 } from "firebase/firestore";
 
 import { db } from "../firebase/firebase";
 
+const CATEGORIES = ["Purifiers", "Dispensers", "Pumps", "Filters", "Spares"];
 const initialForm = {
   name: "",
-  category: "RO",
+  category: "Purifiers",
   description: "",
   imageUrl: "",
   price: "",
@@ -23,68 +23,73 @@ const initialForm = {
   active: true,
 };
 
+function formatCurrency(value) {
+  return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+}
+
 function Products() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [form, setForm] = useState(initialForm);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All categories");
+  const [statusFilter, setStatusFilter] = useState("All status");
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
       collection(db, "products"),
       (snapshot) => {
-        setProducts(
-          snapshot.docs.map((item) => ({
-            id: item.id,
-            ...item.data(),
-          }))
-        );
+        setProducts(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
         setLoading(false);
+        setLoadError("");
       },
       (error) => {
-        console.error(error);
+        console.error("Products loading error:", error);
+        setLoadError("Products could not be loaded. Check your connection or access.");
         setLoading(false);
-        alert("Failed to load products: " + error.message);
       }
     );
-
     return () => unsubscribe();
   }, []);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-  };
+  const filteredProducts = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    return products.filter((product) => {
+      const matchesSearch = !search || [product.name, product.category, product.description]
+        .some((value) => String(value || "").toLowerCase().includes(search));
+      const matchesCategory = categoryFilter === "All categories" || product.category === categoryFilter;
+      const matchesStatus = statusFilter === "All status" || (statusFilter === "Active" ? product.active !== false : product.active === false);
+      return matchesSearch && matchesCategory && matchesStatus;
+    });
+  }, [products, query, categoryFilter, statusFilter]);
 
   const resetForm = () => {
     setForm(initialForm);
     setEditingId(null);
   };
 
-  const saveProduct = async (e) => {
-    e.preventDefault();
+  const handleChange = (event) => {
+    const { name, value, checked, type } = event.target;
+    setForm((previous) => ({ ...previous, [name]: type === "checkbox" ? checked : value }));
+  };
 
+  const saveProduct = async (event) => {
+    event.preventDefault();
     if (
-      !form.name.trim() ||
-      !Number.isFinite(Number(form.price)) ||
-      Number(form.price) <= 0 ||
-      !Number.isFinite(Number(form.dealerPrice)) ||
-      Number(form.dealerPrice) <= 0 ||
-      !Number.isInteger(Number(form.stock)) ||
-      Number(form.stock) < 0
+      !form.name.trim() || !Number.isFinite(Number(form.price)) || Number(form.price) <= 0 ||
+      !Number.isFinite(Number(form.dealerPrice)) || Number(form.dealerPrice) <= 0 ||
+      !Number.isInteger(Number(form.stock)) || Number(form.stock) < 0
     ) {
-      alert("Please enter valid product details.");
+      alert("Enter a product name, valid prices, and whole-number stock.");
       return;
     }
 
     const imageUrl = form.imageUrl.trim();
     if (imageUrl && !/^https:\/\//i.test(imageUrl)) {
-      alert("Please enter a public HTTPS image URL.");
+      alert("Use a public HTTPS image URL.");
       return;
     }
 
@@ -101,23 +106,16 @@ function Products() {
     };
 
     setSaving(true);
-
     try {
       if (editingId) {
         await updateDoc(doc(db, "products", editingId), productData);
-        alert("Product updated successfully!");
       } else {
-        await addDoc(collection(db, "products"), {
-          ...productData,
-          createdAt: serverTimestamp(),
-        });
-        alert("Product added successfully!");
+        await addDoc(collection(db, "products"), { ...productData, createdAt: serverTimestamp() });
       }
-
       resetForm();
     } catch (error) {
-      console.error(error);
-      alert("Failed to save product: " + error.message);
+      console.error("Product save failed:", error);
+      alert(`Unable to save product: ${error.message}`);
     } finally {
       setSaving(false);
     }
@@ -125,212 +123,143 @@ function Products() {
 
   const editProduct = (product) => {
     setEditingId(product.id);
-
     setForm({
       name: product.name || "",
-      category: product.category || "RO",
+      category: product.category || "Purifiers",
       description: product.description || "",
       imageUrl: product.imageUrl || "",
       price: String(product.price ?? ""),
       dealerPrice: String(product.dealerPrice ?? ""),
       stock: String(product.stock ?? ""),
-      active: product.active ?? true,
+      active: product.active !== false,
     });
-
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const deleteProduct = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this product?")) {
-      return;
-    }
-
+    if (!window.confirm("Delete this product from the catalog?")) return;
     try {
       await deleteDoc(doc(db, "products", id));
-      alert("Product deleted successfully!");
-
-      if (editingId === id) {
-        resetForm();
-      }
+      if (editingId === id) resetForm();
     } catch (error) {
-      console.error(error);
-      alert("Failed to delete product: " + error.message);
+      console.error("Product delete failed:", error);
+      alert(`Unable to delete product: ${error.message}`);
     }
   };
 
   const toggleStatus = async (product) => {
     try {
       await updateDoc(doc(db, "products", product.id), {
-        active: !product.active,
+        active: product.active === false,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
-      console.error(error);
-      alert("Failed to update product: " + error.message);
+      console.error("Product status update failed:", error);
+      alert(`Unable to update product: ${error.message}`);
     }
   };
 
+  const categories = [...new Set([...CATEGORIES, ...products.map((product) => product.category).filter(Boolean)])];
+
   return (
-    <div style={{ padding: "25px" }}>
-      <h2>Product Management</h2>
-
-      <h3>{editingId ? "Edit Product" : "Add New Product"}</h3>
-
-      <form onSubmit={saveProduct}>
-        <input
-          name="name"
-          placeholder="Product Name"
-          value={form.name}
-          onChange={handleChange}
-          required
-        />
-
-        <select
-          name="category"
-          value={form.category}
-          onChange={handleChange}
-        >
-          <option value="RO">RO</option>
-          <option value="UV">UV</option>
-          <option value="UF">UF</option>
-          <option value="Accessories">Accessories</option>
-        </select>
-
-        <input
-          name="description"
-          placeholder="Description"
-          value={form.description}
-          onChange={handleChange}
-        />
-
-        <input
-          type="url"
-          name="imageUrl"
-          placeholder="Public HTTPS product image URL"
-          value={form.imageUrl}
-          onChange={handleChange}
-        />
-
-        {form.imageUrl.trim() && (
+    <div className="management-view">
+      <section className="content-card product-editor">
+        <div className="panel-heading">
           <div>
-            <img
-              src={form.imageUrl.trim()}
-              alt={`${form.name || "Product"} preview`}
-              style={{ width: 96, height: 96, objectFit: "contain" }}
-            />
+            <h2>{editingId ? "Edit catalog item" : "Add a product"}</h2>
+            <p>Keep customer and dealer pricing in sync with the mobile catalog.</p>
+          </div>
+          {editingId && <button className="button button-secondary" type="button" onClick={resetForm}>Cancel edit</button>}
+        </div>
+        <form onSubmit={saveProduct}>
+          <div className="product-form-layout">
+            <div className="form-grid">
+              <div className="form-field form-field-full">
+                <label htmlFor="product-name">Product name</label>
+                <input id="product-name" className="form-control" name="name" value={form.name} onChange={handleChange} placeholder="e.g. Califnco RO purifier" required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-category">Category</label>
+                <select id="product-category" className="form-control" name="category" value={form.category} onChange={handleChange}>
+                  {!categories.includes(form.category) && <option value={form.category}>{form.category}</option>}
+                  {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-image">Product image URL</label>
+                <input id="product-image" className="form-control" type="url" name="imageUrl" value={form.imageUrl} onChange={handleChange} placeholder="https://…" />
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-price">Customer price (₹)</label>
+                <input id="product-price" className="form-control" type="number" min="0.01" step="0.01" name="price" value={form.price} onChange={handleChange} placeholder="0.00" required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="dealer-price">Dealer price (₹)</label>
+                <input id="dealer-price" className="form-control" type="number" min="0.01" step="0.01" name="dealerPrice" value={form.dealerPrice} onChange={handleChange} placeholder="0.00" required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-stock">Available stock</label>
+                <input id="product-stock" className="form-control" type="number" min="0" step="1" name="stock" value={form.stock} onChange={handleChange} placeholder="0" required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-description">Description</label>
+                <textarea id="product-description" className="form-control" name="description" value={form.description} onChange={handleChange} placeholder="Short product details" />
+              </div>
+            </div>
+            <div className="form-field">
+              <span className="form-label">Image preview</span>
+              <div className="image-preview">
+                {form.imageUrl.trim() ? <img src={form.imageUrl.trim()} alt={`${form.name || "Product"} preview`} /> : <span>Paste an HTTPS image URL to preview</span>}
+              </div>
+            </div>
+          </div>
+          <div className="form-actions">
+            <label className="form-check"><input type="checkbox" name="active" checked={form.active} onChange={handleChange} /> Visible in catalog</label>
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : editingId ? "Save changes" : "Add product"}</button>
+          </div>
+        </form>
+      </section>
+
+      <section className="content-card">
+        <div className="panel-heading">
+          <div><h2>Product catalog</h2><p>Manage listings, stock, and both price tiers.</p></div>
+          <span className="toolbar-count">{filteredProducts.length} of {products.length} items</span>
+        </div>
+        <div className="toolbar">
+          <div className="toolbar-left">
+            <label className="search-field"><span aria-hidden="true">⌕</span><input aria-label="Search catalog" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products" /></label>
+          </div>
+          <div className="toolbar-right">
+            <select className="filter-select" aria-label="Filter category" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+              <option>All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}
+            </select>
+            <select className="filter-select" aria-label="Filter status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option>All status</option><option>Active</option><option>Inactive</option>
+            </select>
+          </div>
+        </div>
+        {loadError && <div className="inline-alert" role="alert">{loadError}</div>}
+        {loading ? <div className="table-empty"><span className="loading-spinner small" />Loading catalog…</div> : filteredProducts.length === 0 ? (
+          <div className="table-empty"><span className="empty-illustration">◇</span><strong>{products.length ? "No matching products" : "No products yet"}</strong><span>{products.length ? "Try changing the search or filters." : "Add your first product above to start the catalog."}</span></div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>CUSTOMER</th><th>DEALER</th><th>STOCK</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+              <tbody>{filteredProducts.map((product) => (
+                <tr key={product.id}>
+                  <td><div className="table-product">{product.imageUrl ? <img src={product.imageUrl} alt="" loading="lazy" /> : <span className="product-placeholder">◇</span>}<span><strong>{product.name || "Unnamed product"}</strong><small>{product.description || "No description"}</small></span></div></td>
+                  <td>{product.category || "—"}</td>
+                  <td className="amount-cell">{formatCurrency(product.price)}</td>
+                  <td>{formatCurrency(product.dealerPrice)}</td>
+                  <td className={Number(product.stock || 0) < 5 ? "stock-low" : ""}>{product.stock ?? 0}</td>
+                  <td><span className={`status-badge ${product.active === false ? "status-inactive" : "status-active"}`}>{product.active === false ? "Inactive" : "Active"}</span></td>
+                  <td><div className="table-actions"><button className="small-button" onClick={() => editProduct(product)}>Edit</button><button className="small-button" onClick={() => toggleStatus(product)}>{product.active === false ? "Enable" : "Hide"}</button><button className="small-button small-button-danger" onClick={() => deleteProduct(product.id)}>Delete</button></div></td>
+                </tr>
+              ))}</tbody>
+            </table>
           </div>
         )}
-
-        <input
-          type="number"
-          name="price"
-          placeholder="Customer Price"
-          value={form.price}
-          onChange={handleChange}
-          min="0.01"
-          step="0.01"
-          required
-        />
-
-        <input
-          type="number"
-          name="dealerPrice"
-          placeholder="Dealer Price"
-          value={form.dealerPrice}
-          onChange={handleChange}
-          min="0.01"
-          step="0.01"
-          required
-        />
-
-        <input
-          type="number"
-          name="stock"
-          placeholder="Stock"
-          value={form.stock}
-          onChange={handleChange}
-          min="0"
-          step="1"
-          required
-        />
-
-        <button type="submit" disabled={saving}>
-          {saving
-            ? "Saving..."
-            : editingId
-              ? "Update Product"
-              : "Add Product"}
-        </button>
-
-        {editingId && (
-          <button type="button" onClick={resetForm}>
-            Cancel Edit
-          </button>
-        )}
-      </form>
-
-      <hr />
-
-      <h3>Products ({products.length})</h3>
-
-      {loading ? (
-        <p>Loading products...</p>
-      ) : products.length === 0 ? (
-        <p>No products found. Add your first product.</p>
-      ) : (
-        <table border="1" cellPadding="10">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Image</th>
-              <th>Category</th>
-              <th>Customer Price</th>
-              <th>Dealer Price</th>
-              <th>Stock</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            {products.map((product) => (
-              <tr key={product.id}>
-                <td>{product.name}</td>
-                <td>
-                  {product.imageUrl ? (
-                    <img
-                      src={product.imageUrl}
-                      alt={product.name}
-                      loading="lazy"
-                      style={{ width: 64, height: 64, objectFit: "contain" }}
-                    />
-                  ) : (
-                    "No image"
-                  )}
-                </td>
-                <td>{product.category}</td>
-                <td>₹{product.price}</td>
-                <td>₹{product.dealerPrice}</td>
-                <td>{product.stock}</td>
-                <td>{product.active ? "Active" : "Inactive"}</td>
-                <td>
-                  <button onClick={() => editProduct(product)}>
-                    Edit
-                  </button>
-
-                  <button onClick={() => toggleStatus(product)}>
-                    Toggle Status
-                  </button>
-
-                  <button onClick={() => deleteProduct(product.id)}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      </section>
     </div>
   );
 }
